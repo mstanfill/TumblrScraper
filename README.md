@@ -138,6 +138,49 @@ Every input URL produces exactly one row. Duplicate URLs are dropped. Ask posts 
 
 ---
 
+## Scraping several tags at once
+
+`tumblr_multitag_scraper.py` / `tumblr_multitag_scraper.ipynb` collect up to a set number of posts from **each** tag in a list, strip HTML from all text fields, and flag posts that turn up under more than one tag.
+
+```bash
+# 200 recent posts from each of three tags
+python tumblr_multitag_scraper.py ao3 "fan fiction" fandom --limit 200
+
+# Tags from a file (.txt one per line, or .csv with a "tag" column), within a date range
+python tumblr_multitag_scraper.py --tags-file tags.txt --limit 1000 --since 2024-01-01 --until 2024-12-31
+```
+
+Each run writes three files:
+
+| File | Contents |
+|---|---|
+| `<prefix>_all.csv` | Every post collected, one row per tag × post. A post found under 3 tags appears 3 times. |
+| `<prefix>_deduped.csv` | One row per unique post |
+| `<prefix>_overlap.csv` | Tag × tag matrix of shared posts (the diagonal is unique posts per tag) |
+
+The columns match the tag scraper's, plus:
+
+| Column | Description |
+|---|---|
+| `search_tag` | The search tag that returned this row (`_all.csv` only) |
+| `search_tags` | Every search tag that found this post, pipe-separated |
+| `n_search_tags` | How many search tags found it. Greater than 1 means a duplicate. |
+| `root_post_id` / `root_blog_name` | The original post for reblogs (the post itself otherwise) |
+
+Duplicates are matched on `post_id` by default. Add `--dedupe-key root_post_id` to also treat reblogs of the same original post as duplicates. If one tag fails, its error is logged and the run continues with the next tag.
+
+### Checking duplicates on their own
+
+`tumblr_dedupe.py` runs the duplicate check by itself on any scraper CSVs. That includes files from separate single-tag runs; each file's name is used as its tag label.
+
+```bash
+python tumblr_dedupe.py tumblr_ao3_….csv tumblr_fanfic_….csv --out combined_deduped.csv
+```
+
+It prints the overlap summary and writes the de-duplicated CSV plus `<out>_overlap.csv`.
+
+---
+
 ## Notes
 
 - The `/tagged` endpoint paginates **backwards** through time using timestamps. Date-bounded runs stop automatically when the lower bound is reached, so `--since` / `--until` is substantially faster than collecting everything and filtering.
