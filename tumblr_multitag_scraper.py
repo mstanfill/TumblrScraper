@@ -272,7 +272,7 @@ def scrape_tag(tag: str, api_key: str, limit: int, since: str = None, until: str
     """Collect up to `limit` posts for one tag, paginating backwards in time."""
     clean_tag = tag.strip().lstrip("#")
     ts_from   = int(parse_date(since, "since").timestamp()) if since else None
-    ts_to     = int(parse_date(until, "until").timestamp()) if until else None
+    ts_to     = int(parse_date(until, "until").timestamp()) + 86_399 if until else None   # through 23:59:59 UTC
     before    = (ts_to + 1) if ts_to else None   # start the cursor at the upper bound
 
     rows, seen_ids, page = [], set(), 0

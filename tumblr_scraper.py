@@ -212,7 +212,7 @@ def scrape(
         raise ValueError(f"--since ({since}) must be before --until ({until})")
 
     ts_from = dt_to_ts(date_from) if date_from else None
-    ts_to   = dt_to_ts(date_to)   if date_to   else None
+    ts_to   = dt_to_ts(date_to) + 86_399 if date_to else None   # through 23:59:59 UTC on that day
 
     # Seed cursor just past DATE_TO so the first page is already in range
     before = (ts_to + 1) if ts_to else None

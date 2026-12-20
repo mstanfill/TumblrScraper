@@ -59,7 +59,7 @@ If `--out` is omitted, the filename is auto-generated from the tag, date range, 
 | `--since` only | Collect everything from that date forward |
 | Neither | Collect the most recent posts up to `--limit` |
 
-Dates are **inclusive** and interpreted as UTC midnight.
+Dates are **inclusive** and in UTC: `--since` starts at 00:00:00 and `--until` runs through 23:59:59 of that day.
 
 ### As a Python library
 
