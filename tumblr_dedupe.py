@@ -12,9 +12,10 @@ Accepts any mix of:
   * files from tumblr_scraper.py or tumblr_url_scraper.py, which have no
     tag column. The file name is used as the tag label, unless you give one
     with FILE=TAG (e.g. tumblr_ao3_20241101.csv=ao3)
-  * any of the above after being opened and re-saved in Excel. The Windows
-    "CSV" encoding is detected, and post IDs that Excel shortened to
-    scientific notation (7.33E+17) are recovered from the post URL.
+  * any of the above after being opened and re-saved in Excel or another
+    program: UTF-8, Windows-1252, a mix of the two, UTF-16, and comma-,
+    semicolon- or tab-separated files are all read; post IDs that Excel
+    shortened to scientific notation (7.33E+17) are recovered from the URL.
 
 Standard library only.
 
@@ -48,7 +49,9 @@ Outputs
 """
 
 import argparse
+import codecs
 import csv
+import io
 import re
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -206,16 +209,65 @@ def _recover_id(row: dict) -> str:
     return ""
 
 
+def _cp1252_char(b: int) -> str:
+    """One byte as Windows-1252 (the 5 bytes it leaves undefined map to Latin-1)."""
+    try:
+        return bytes([b]).decode("cp1252")
+    except UnicodeDecodeError:
+        return chr(b)
+
+
+def read_table(path: Path) -> tuple[list[list[str]], str]:
+    """
+    Read a CSV however it was saved. Returns (rows, description).
+
+    * UTF-8 (with or without a byte-order mark): the normal case.
+    * UTF-8 with some bytes that aren't valid UTF-8, e.g. a file Excel saved
+      as plain "CSV" (Windows-1252), or one edited in several programs:
+      just those bytes are read as Windows-1252; the rest stays UTF-8.
+    * UTF-16, which Excel's "Unicode Text" option produces.
+    * Comma-, semicolon- or tab-separated (detected from the header row).
+    """
+    path = Path(path)
+    raw = path.read_bytes()
+    if raw[:4] == b"PK\x03\x04":
+        raise ValueError(
+            f"{path.name} is an Excel workbook, not a CSV. Open it in Excel and use "
+            "File → Save As → CSV UTF-8 (Comma delimited)."
+        )
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text, how = raw.decode("utf-16"), "UTF-16"
+    else:
+        fallback = 0
+
+        def _to_cp1252(err):
+            nonlocal fallback
+            chunk = err.object[err.start:err.end]
+            fallback += len(chunk)
+            return "".join(_cp1252_char(b) for b in chunk), err.end
+
+        codecs.register_error("tumblr_cp1252_fallback", _to_cp1252)
+        text = raw.decode("utf-8-sig", errors="tumblr_cp1252_fallback")
+        how = (f"UTF-8, with {fallback} byte(s) read as Windows-1252" if fallback
+               else "UTF-8")
+
+    first = text.lstrip("\ufeff").split("\n", 1)[0]
+    delim = max([",", ";", "\t"], key=first.count) if first else ","
+    if delim != ",":
+        how += ", " + {";": "semicolon", "\t": "tab"}[delim] + "-separated"
+    rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"), newline=""), delimiter=delim))
+    return rows, how
+
+
 def _read_csv(path: Path) -> tuple[list[str], list[dict]]:
-    """Read a CSV as UTF-8, falling back to Windows-1252 (Excel's plain "CSV")."""
-    for encoding in ("utf-8-sig", "cp1252"):
-        try:
-            with open(path, encoding=encoding, newline="") as f:
-                reader = csv.DictReader(f)
-                return list(reader.fieldnames or []), list(reader)
-        except UnicodeDecodeError:
-            continue
-    raise ValueError(f"{path}: could not read as UTF-8 or Windows-1252")
+    """Read a CSV (any encoding/separator read_table handles) as (header, dict rows)."""
+    rows, how = read_table(path)
+    if how != "UTF-8":
+        print(f"  {Path(path).name}: read as {how}")
+    if not rows:
+        return [], []
+    header = [h.strip() for h in rows[0]]
+    return header, [dict(zip(header, r)) for r in rows[1:] if any(c.strip() for c in r)]
 
 
 def load_rows(paths: list, labels: dict | None = None) -> list[dict]:
@@ -330,7 +382,10 @@ def main() -> None:
     if missing:
         parser.error("File(s) not found: " + ", ".join(missing))
 
-    rows = load_rows([(p, t) if t else p for p, t in inputs])
+    try:
+        rows = load_rows([(p, t) if t else p for p, t in inputs])
+    except ValueError as exc:
+        parser.error(str(exc))
     if not rows:
         parser.error("No rows with a usable post ID found in the input file(s).")
 

@@ -23,7 +23,9 @@ Usage examples
 """
 
 import argparse
+import codecs
 import csv
+import io
 import sys
 from pathlib import Path
 
@@ -39,26 +41,60 @@ def fix_text(text) -> str:
     return _ftfy_fix(str(text), config=_FTFY_CONFIG) if text else ""
 
 
-def read_csv(path: Path) -> tuple[list[str], list[list[str]], str]:
+def _cp1252_char(b: int) -> str:
+    """One byte as Windows-1252 (the 5 bytes it leaves undefined map to Latin-1)."""
+    try:
+        return bytes([b]).decode("cp1252")
+    except UnicodeDecodeError:
+        return chr(b)
+
+
+def read_table(path: Path) -> tuple[list[list[str]], str]:
     """
-    Read a CSV as UTF-8, falling back to Windows-1252 (what Excel's plain
-    "CSV" save option produces). Returns (header, rows, encoding_used).
+    Read a CSV however it was saved. Returns (rows, description).
+
+    * UTF-8 (with or without a byte-order mark): the normal case.
+    * UTF-8 with some bytes that aren't valid UTF-8, e.g. a file Excel saved
+      as plain "CSV" (Windows-1252), or one edited in several programs:
+      just those bytes are read as Windows-1252; the rest stays UTF-8.
+    * UTF-16, which Excel's "Unicode Text" option produces.
+    * Comma-, semicolon- or tab-separated (detected from the header row).
     """
-    for encoding in ("utf-8-sig", "cp1252"):
-        try:
-            with open(path, encoding=encoding, newline="") as f:
-                rows = list(csv.reader(f))
-            break
-        except UnicodeDecodeError:
-            continue
+    path = Path(path)
+    raw = path.read_bytes()
+    if raw[:4] == b"PK\x03\x04":
+        raise ValueError(
+            f"{path.name} is an Excel workbook, not a CSV. Open it in Excel and use "
+            "File → Save As → CSV UTF-8 (Comma delimited)."
+        )
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text, how = raw.decode("utf-16"), "UTF-16"
     else:
-        raise ValueError(f"{path}: could not read as UTF-8 or Windows-1252")
-    return (rows[0] if rows else []), rows[1:], encoding
+        fallback = 0
+
+        def _to_cp1252(err):
+            nonlocal fallback
+            chunk = err.object[err.start:err.end]
+            fallback += len(chunk)
+            return "".join(_cp1252_char(b) for b in chunk), err.end
+
+        codecs.register_error("tumblr_cp1252_fallback", _to_cp1252)
+        text = raw.decode("utf-8-sig", errors="tumblr_cp1252_fallback")
+        how = (f"UTF-8, with {fallback} byte(s) read as Windows-1252" if fallback
+               else "UTF-8")
+
+    first = text.lstrip("\ufeff").split("\n", 1)[0]
+    delim = max([",", ";", "\t"], key=first.count) if first else ","
+    if delim != ",":
+        how += ", " + {";": "semicolon", "\t": "tab"}[delim] + "-separated"
+    rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"), newline=""), delimiter=delim))
+    return rows, how
 
 
 def fix_csv(path: Path, out: Path | None = None, show: int = 5) -> Path:
     """Fix every cell in `path` and write the result. Returns the output path."""
-    header, rows, encoding = read_csv(path)
+    table, how = read_table(path)
+    header, rows = (table[0], table[1:]) if table else ([], [])
     out = out or path.with_name(f"{path.stem}_fixed.csv")
 
     changed, examples = 0, []
@@ -75,11 +111,11 @@ def fix_csv(path: Path, out: Path | None = None, show: int = 5) -> Path:
         fixed_rows.append(new_row)
 
     with open(out, "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.writer(f)
+        w = csv.writer(f)   # always written back comma-separated
         w.writerow([fix_text(h) for h in header])
         w.writerows(fixed_rows)
 
-    print(f"\n{path.name}  (read as {'UTF-8' if encoding == 'utf-8-sig' else 'Windows-1252'})")
+    print(f"\n{path.name}  (read as {how})")
     print(f"  {len(rows)} rows · {changed} cell{'' if changed == 1 else 's'} repaired")
     for before, after in examples:
         print(f"    {before[:70]!r}\n  → {after[:70]!r}")
@@ -105,7 +141,10 @@ def main() -> None:
         parser.error("File(s) not found: " + ", ".join(missing))
 
     for p in args.csv_files:
-        fix_csv(p, args.out)
+        try:
+            fix_csv(p, args.out)
+        except ValueError as exc:
+            print(f"\n✗  {exc}")
 
 
 if __name__ == "__main__":
