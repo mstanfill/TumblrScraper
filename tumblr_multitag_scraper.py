@@ -395,9 +395,10 @@ def main() -> None:
         tags += load_tags(args.tags_file, args.tag_column)
     if not tags:
         parser.error("No tags given. Pass tags as arguments or use --tags-file FILE.")
-    for label, d in (("--since", args.since), ("--until", args.until)):
-        if d:
-            parse_date(d, label)
+    since_dt = parse_date(args.since, "--since") if args.since else None
+    until_dt = parse_date(args.until, "--until") if args.until else None
+    if since_dt and until_dt and since_dt > until_dt:
+        parser.error(f"--since ({args.since}) is after --until ({args.until})")
 
     run_ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
     prefix = args.out_prefix or f"tumblr_multitag_{run_ts}"
