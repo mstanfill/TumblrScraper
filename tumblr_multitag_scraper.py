@@ -53,6 +53,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import requests
+from ftfy import TextFixerConfig, fix_text as _ftfy_fix
 
 from tumblr_dedupe import annotate, dedupe, print_summary, save_overlap, save_rows
 
@@ -120,15 +121,28 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data)
 
 
+# Repair "mojibake" — text that was decoded with the wrong encoding somewhere
+# along the way (e.g. "donâ€™t" → "don’t", "cafÃ©" → "café"). Curly quotes,
+# full-width characters and ligatures are deliberately left untouched.
+_FTFY_CONFIG = TextFixerConfig(
+    uncurl_quotes=False, fix_character_width=False, fix_latin_ligatures=False,
+)
+
+
+def fix_text(text) -> str:
+    """Repair encoding errors such as â€™ → ’ and Ã© → é."""
+    return _ftfy_fix(str(text), config=_FTFY_CONFIG) if text else ""
+
+
 def strip_html(text) -> str:
-    """Remove HTML tags, decode entities, and collapse whitespace."""
+    """Remove HTML tags, decode entities, repair mojibake, and collapse whitespace."""
     if not text:
         return ""
     parser = _TextExtractor()
     parser.feed(str(text))
     parser.close()
     out = html.unescape("".join(parser.parts)).replace("\xa0", " ")
-    return re.sub(r"\s+", " ", out).strip()
+    return re.sub(r"\s+", " ", fix_text(out)).strip()
 
 
 # ── date utilities ────────────────────────────────────────────────────────────
@@ -258,7 +272,7 @@ def scrape_tag(tag: str, api_key: str, limit: int, since: str = None, until: str
     """Collect up to `limit` posts for one tag, paginating backwards in time."""
     clean_tag = tag.strip().lstrip("#")
     ts_from   = int(parse_date(since, "since").timestamp()) if since else None
-    ts_to     = int(parse_date(until, "until").timestamp()) if until else None
+    ts_to     = int(parse_date(until, "until").timestamp()) + 86_399 if until else None   # through 23:59:59 UTC
     before    = (ts_to + 1) if ts_to else None   # start the cursor at the upper bound
 
     rows, seen_ids, page = [], set(), 0
@@ -395,9 +409,10 @@ def main() -> None:
         tags += load_tags(args.tags_file, args.tag_column)
     if not tags:
         parser.error("No tags given. Pass tags as arguments or use --tags-file FILE.")
-    for label, d in (("--since", args.since), ("--until", args.until)):
-        if d:
-            parse_date(d, label)
+    since_dt = parse_date(args.since, "--since") if args.since else None
+    until_dt = parse_date(args.until, "--until") if args.until else None
+    if since_dt and until_dt and since_dt > until_dt:
+        parser.error(f"--since ({args.since}) is after --until ({args.until})")
 
     run_ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
     prefix = args.out_prefix or f"tumblr_multitag_{run_ts}"

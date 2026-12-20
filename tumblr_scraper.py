@@ -44,6 +44,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+from ftfy import TextFixerConfig, fix_text as _ftfy_fix
 
 # ── logging ───────────────────────────────────────────────────────────────────
 
@@ -91,10 +92,23 @@ def to_iso(ts) -> str:
 
 # ── text / media utilities ────────────────────────────────────────────────────
 
+# Repair "mojibake" — text that was decoded with the wrong encoding somewhere
+# along the way (e.g. "donâ€™t" → "don’t", "cafÃ©" → "café"). Curly quotes,
+# full-width characters and ligatures are deliberately left untouched.
+_FTFY_CONFIG = TextFixerConfig(
+    uncurl_quotes=False, fix_character_width=False, fix_latin_ligatures=False,
+)
+
+
+def fix_text(text) -> str:
+    """Repair encoding errors such as â€™ → ’ and Ã© → é."""
+    return _ftfy_fix(str(text), config=_FTFY_CONFIG) if text else ""
+
+
 def clean(text) -> str:
     if not text:
         return ""
-    return re.sub(r"[\r\n\t]+", " ", str(text)).strip()
+    return re.sub(r"[\r\n\t]+", " ", fix_text(text)).strip()
 
 
 def extract_media_url(post: dict) -> str:
@@ -140,7 +154,7 @@ def flatten_post(post: dict) -> dict:
         "datetime_utc":    to_iso(post["timestamp"]) if post.get("timestamp") else "",
         "post_url":        post.get("post_url", ""),
         "note_count":      post.get("note_count", 0),
-        "tags":            " | ".join(str(t) for t in tags),
+        "tags":            " | ".join(fix_text(t) for t in tags),
         "title":           clean(post.get("title", "")),
         "body_or_caption": extract_text_content(post),
         "source_url":      post.get("source_url", ""),
@@ -198,7 +212,7 @@ def scrape(
         raise ValueError(f"--since ({since}) must be before --until ({until})")
 
     ts_from = dt_to_ts(date_from) if date_from else None
-    ts_to   = dt_to_ts(date_to)   if date_to   else None
+    ts_to   = dt_to_ts(date_to) + 86_399 if date_to else None   # through 23:59:59 UTC on that day
 
     # Seed cursor just past DATE_TO so the first page is already in range
     before = (ts_to + 1) if ts_to else None
@@ -275,7 +289,7 @@ def scrape(
 # ── save ──────────────────────────────────────────────────────────────────────
 
 def save_csv(rows: list[dict], path: Path) -> None:
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
