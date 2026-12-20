@@ -9,7 +9,7 @@ Based on [bernorieder/TumblrTool](https://github.com/bernorieder/TumblrTool).
 ## Requirements
 
 ```bash
-pip install requests
+pip install -r requirements.txt   # requests, ftfy
 ```
 
 Python 3.10+.
@@ -178,6 +178,22 @@ python tumblr_dedupe.py tumblr_ao3_….csv tumblr_fanfic_….csv --out combined_
 ```
 
 It prints the overlap summary and writes the de-duplicated CSV plus `<out>_overlap.csv`.
+
+---
+
+## Text encoding (â€™ and similar)
+
+All scrapers repair "mojibake" in text fields with [ftfy](https://ftfy.readthedocs.io/): text that was decoded with the wrong encoding somewhere along the way, such as `donâ€™t` → `don’t` and `cafÃ©` → `café`. Only broken encoding is repaired. Curly quotes, full-width characters and ligatures are left as they were posted.
+
+CSVs are saved as UTF-8 with a byte-order mark, so Excel opens them with the right encoding. Without that mark, Excel on Windows shows correct UTF-8 text as `â€™`.
+
+To repair CSVs you collected earlier, use `tumblr_fix_text.py` or `tumblr_fix_text.ipynb`. Each file is saved as `<name>_fixed.csv`, and the original is left unchanged:
+
+```bash
+python tumblr_fix_text.py tumblr_ao3_….csv tumblr_urls_….csv
+```
+
+It also reads CSVs saved by Excel's plain "CSV" option (Windows-1252) and converts them to UTF-8.
 
 ---
 

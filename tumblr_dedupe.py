@@ -148,7 +148,7 @@ def save_rows(rows: list[dict], path: Path, columns: list[str] | None = None) ->
             for c in r:
                 if c not in columns:
                     columns.append(c)
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
@@ -157,7 +157,7 @@ def save_rows(rows: list[dict], path: Path, columns: list[str] | None = None) ->
 
 def save_overlap(rows: list[dict], path: Path, key: str = "post_id") -> None:
     tags, matrix = overlap_matrix(rows, key)
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["tag"] + tags)
         for a in tags:

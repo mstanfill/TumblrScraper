@@ -59,6 +59,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
+from ftfy import TextFixerConfig, fix_text as _ftfy_fix
 
 # ── logging ───────────────────────────────────────────────────────────────────
 
@@ -121,8 +122,21 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data)
 
 
+# Repair "mojibake" — text that was decoded with the wrong encoding somewhere
+# along the way (e.g. "donâ€™t" → "don’t", "cafÃ©" → "café"). Curly quotes,
+# full-width characters and ligatures are deliberately left untouched.
+_FTFY_CONFIG = TextFixerConfig(
+    uncurl_quotes=False, fix_character_width=False, fix_latin_ligatures=False,
+)
+
+
+def fix_text(text) -> str:
+    """Repair encoding errors such as â€™ → ’ and Ã© → é."""
+    return _ftfy_fix(str(text), config=_FTFY_CONFIG) if text else ""
+
+
 def strip_html(text) -> str:
-    """Remove HTML tags, decode entities, and collapse whitespace."""
+    """Remove HTML tags, decode entities, repair mojibake, and collapse whitespace."""
     if not text:
         return ""
     parser = _TextExtractor()
@@ -130,7 +144,7 @@ def strip_html(text) -> str:
     parser.close()
     out = html.unescape("".join(parser.parts))   # catch any double-encoded entities
     out = out.replace("\xa0", " ")
-    return re.sub(r"\s+", " ", out).strip()
+    return re.sub(r"\s+", " ", fix_text(out)).strip()
 
 
 # ── URL parsing ───────────────────────────────────────────────────────────────
@@ -374,7 +388,7 @@ def load_urls(path: Path, url_column: str = "url") -> list[str]:
 
 
 def save_csv(rows: list[dict], path: Path) -> None:
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)

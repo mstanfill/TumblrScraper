@@ -53,6 +53,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import requests
+from ftfy import TextFixerConfig, fix_text as _ftfy_fix
 
 from tumblr_dedupe import annotate, dedupe, print_summary, save_overlap, save_rows
 
@@ -120,15 +121,28 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data)
 
 
+# Repair "mojibake" — text that was decoded with the wrong encoding somewhere
+# along the way (e.g. "donâ€™t" → "don’t", "cafÃ©" → "café"). Curly quotes,
+# full-width characters and ligatures are deliberately left untouched.
+_FTFY_CONFIG = TextFixerConfig(
+    uncurl_quotes=False, fix_character_width=False, fix_latin_ligatures=False,
+)
+
+
+def fix_text(text) -> str:
+    """Repair encoding errors such as â€™ → ’ and Ã© → é."""
+    return _ftfy_fix(str(text), config=_FTFY_CONFIG) if text else ""
+
+
 def strip_html(text) -> str:
-    """Remove HTML tags, decode entities, and collapse whitespace."""
+    """Remove HTML tags, decode entities, repair mojibake, and collapse whitespace."""
     if not text:
         return ""
     parser = _TextExtractor()
     parser.feed(str(text))
     parser.close()
     out = html.unescape("".join(parser.parts)).replace("\xa0", " ")
-    return re.sub(r"\s+", " ", out).strip()
+    return re.sub(r"\s+", " ", fix_text(out)).strip()
 
 
 # ── date utilities ────────────────────────────────────────────────────────────
