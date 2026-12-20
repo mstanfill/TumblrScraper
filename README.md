@@ -169,15 +169,22 @@ The columns match the tag scraper's, plus:
 
 Duplicates are matched on `post_id` by default. Add `--dedupe-key root_post_id` to also treat reblogs of the same original post as duplicates. If one tag fails, its error is logged and the run continues with the next tag.
 
-### Checking duplicates on their own
+### Combining runs and checking duplicates
 
-`tumblr_dedupe.py` runs the duplicate check by itself on any scraper CSVs. That includes files from separate single-tag runs; each file's name is used as its tag label.
+`tumblr_dedupe.py` / `tumblr_dedupe.ipynb` combine any number of scraper CSVs, including **runs collected at different times**, and find posts that appear under several tags, in several files, or both. No API key is needed.
 
 ```bash
-python tumblr_dedupe.py tumblr_ao3_….csv tumblr_fanfic_….csv --out combined_deduped.csv
+# Two multi-tag runs, oldest first; keep the newest copy of each post (latest note counts)
+python tumblr_dedupe.py nov_all.csv dec_all.csv --keep last --out combined.csv
+
+# Separate single-tag runs. FILE=TAG labels a file that has no tag column
+python tumblr_dedupe.py tumblr_ao3_20241101.csv=ao3 tumblr_fanfic_20241101.csv="fan fiction" dec_all.csv
 ```
 
-It prints the overlap summary and writes the de-duplicated CSV plus `<out>_overlap.csv`.
+- **Inputs**: `_all.csv` and `_deduped.csv` files from the multi-tag scraper, plus single-tag and URL scraper output. Without a label, a file that has no tag column uses its file name as the tag.
+- **Excel-saved files work.** The Windows "CSV" encoding is detected, and post IDs that Excel shortened to `7.33E+17` are recovered from the post URL. Without this, different posts would be merged.
+- **`--keep first|last`** chooses which copy's data is kept when a post is in several files: from the first file listed (the default) or the last.
+- **Output**: one row per unique post, with `search_tags` / `n_search_tags` and `source_files` / `n_source_files`, plus `<out>_overlap.csv`. The summary also shows, per file, how many posts were new rather than already in an earlier file.
 
 ---
 
